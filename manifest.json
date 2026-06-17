@@ -1,0 +1,18 @@
+{
+  "name": "搞定",
+  "short_name": "搞定",
+  "description": "轻量待办与工作记录工具",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#667EEA",
+  "theme_color": "#667EEA",
+  "icons": [
+    {
+      "src": "/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

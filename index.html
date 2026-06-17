@@ -3,6 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#667EEA">
+    <link rel="manifest" href="/manifest.json">
     <title>搞定 - 极简待办测试版</title>
     <style>
         :root {
@@ -112,6 +114,8 @@
         .footer-btn { padding: 10px 18px; background: white; border: 2px solid var(--border); border-radius: 10px; font-size: 13px; cursor: pointer; transition: all 0.2s; }
         .footer-btn:hover { border-color: var(--primary); color: var(--primary); }
         .backup-file-input { display: none; }
+        .sync-status { font-size: 12px; color: var(--text-light); margin-top: 8px; line-height: 1.5; }
+        .sync-status strong { color: var(--primary); }
         .export-btn { padding: 10px 18px; background: var(--primary); color: white; border: none; border-radius: 10px; font-size: 13px; cursor: pointer; transition: all 0.2s; }
         .export-btn:hover { background: var(--secondary); }
         .report-btn { padding: 10px 18px; background: linear-gradient(135deg, var(--secondary) 0%, var(--primary) 100%); color: white; border: none; border-radius: 10px; font-size: 13px; cursor: pointer; transition: all 0.2s; }
@@ -267,6 +271,7 @@
         <div class="footer-actions">
             <button class="footer-btn" onclick="clearCompleted()">🗑️ 清除已完成</button>
             <button class="report-btn" onclick="openReportModal()">📊 生成报告</button>
+            <button class="footer-btn" onclick="openSyncModal()">☁️ 云同步</button>
             <button class="footer-btn" onclick="backupData()">💾 备份数据</button>
             <button class="footer-btn" onclick="document.getElementById('restore-file-input').click()">↩️ 恢复数据</button>
             <input class="backup-file-input" type="file" id="restore-file-input" accept="application/json,.json" onchange="restoreData(event)">
@@ -341,6 +346,18 @@
         </div>
     </div>
 
+    <div class="modal" id="sync-modal">
+        <div class="modal-content">
+            <h3>☁️ 云同步</h3>
+            <input type="password" id="sync-code-input" placeholder="输入至少 6 位同步码，手机和电脑保持一致">
+            <div class="sync-status" id="sync-status">同步码只保存在当前浏览器。请自己保存好，同步码丢失后无法找回云端数据。</div>
+            <div class="modal-actions">
+                <button class="modal-btn save" onclick="saveSyncCodeAndSync()">保存并同步</button>
+                <button class="modal-btn cancel" onclick="closeSyncModal()">关闭</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Test Version Info Modal -->
     <div class="pro-purchase-modal" id="pro-modal">
         <div class="pro-purchase-content">
@@ -362,11 +379,18 @@
     </div>
 
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <script type="module">
+        import { mergeSyncState } from './src/sync-core.js';
+        window.gaodingSyncCore = { mergeSyncState };
+    </script>
     <script>
         // Web test version: data is stored only in this browser.
         const STORAGE_KEY = 'gdao_tasks_web_beta';
         const LEGACY_STORAGE_KEY = 'gdao_tasks_v2_n1';
+        const DELETED_TASKS_KEY = 'gdao_deleted_tasks_web_beta';
+        const SYNC_CODE_KEY = 'gdao_sync_code_web_beta';
         let tasks = loadTasks();
+        let deletedTasks = loadDeletedTasks();
         let currentFilter = 'all';
         let editingTaskId = null;
         let editingNoteIndex = null;
@@ -390,9 +414,11 @@
         document.addEventListener('DOMContentLoaded', function() {
             const today = new Date().toISOString().split('T')[0];
             document.getElementById('date-input').value = today;
+            document.getElementById('sync-code-input').value = localStorage.getItem(SYNC_CODE_KEY) || '';
             checkProStatus();
             renderTasks();
             checkReminders();
+            registerServiceWorker();
             setInterval(checkReminders, 30000);
         });
 
@@ -407,7 +433,8 @@
                 tag: document.getElementById('tag-input').value || '',
                 completed: false,
                 notes: [],
-                createdAt: new Date().toISOString()
+                createdAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString()
             });
             saveTasks();
             renderTasks();
@@ -418,10 +445,11 @@
 
         function toggleTask(id) {
             const task = tasks.find(t => t.id === id);
-            if (task) { task.completed = !task.completed; saveTasks(); renderTasks(); showToast(task.completed ? '任务已完成 ✓' : '任务已恢复'); }
+            if (task) { task.completed = !task.completed; task.updatedAt = new Date().toISOString(); saveTasks(); renderTasks(); showToast(task.completed ? '任务已完成 ✓' : '任务已恢复'); }
         }
 
         function deleteTask(id) {
+            deletedTasks = upsertDeletedTask(deletedTasks, { id: id, deletedAt: new Date().toISOString() });
             tasks = tasks.filter(t => t.id !== id);
             saveTasks();
             renderTasks();
@@ -454,6 +482,7 @@
                 task.priority = document.getElementById('edit-priority-input').value;
                 task.date = document.getElementById('edit-date-input').value || null;
                 task.tag = document.getElementById('edit-tag-input').value || '';
+                task.updatedAt = new Date().toISOString();
                 const noteText = document.getElementById('edit-note-input').value.trim();
                 if (noteText) {
                     task.notes = getTaskNotes(task).concat({ text: noteText, createdAt: new Date().toISOString() });
@@ -476,6 +505,8 @@
         function clearCompleted() {
             const count = tasks.filter(t => t.completed).length;
             if (count === 0) { showToast('没有已完成任务'); return; }
+            const now = new Date().toISOString();
+            deletedTasks = tasks.filter(t => t.completed).reduce((markers, task) => upsertDeletedTask(markers, { id: task.id, deletedAt: now }), deletedTasks);
             tasks = tasks.filter(t => !t.completed);
             saveTasks();
             renderTasks();
@@ -491,15 +522,32 @@
             }
         }
 
-        function saveTasks() { localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks)); }
+        function loadDeletedTasks() {
+            try {
+                const saved = JSON.parse(localStorage.getItem(DELETED_TASKS_KEY));
+                return Array.isArray(saved) ? saved : [];
+            } catch (error) {
+                return [];
+            }
+        }
+
+        function saveTasks() {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks));
+            localStorage.setItem(DELETED_TASKS_KEY, JSON.stringify(deletedTasks));
+        }
         function escapeHtml(text) { const div = document.createElement('div'); div.textContent = text; return div.innerHTML; }
+
+        function upsertDeletedTask(markers, marker) {
+            return markers.filter(item => String(item.id) !== String(marker.id)).concat(marker);
+        }
 
         function backupData() {
             const backup = {
                 app: '搞定',
                 version: 'web-beta',
                 exportedAt: new Date().toISOString(),
-                tasks: tasks
+                tasks: tasks,
+                deletedTasks: deletedTasks
             };
             const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
             const url = URL.createObjectURL(blob);
@@ -528,6 +576,7 @@
                     }
                     if (!confirm('恢复数据会替换当前浏览器中的任务，确定继续吗？')) return;
                     tasks = restoredTasks;
+                    deletedTasks = Array.isArray(data.deletedTasks) ? data.deletedTasks : [];
                     saveTasks();
                     renderTasks();
                     showToast('数据已恢复 ✓');
@@ -550,6 +599,7 @@
             const text = input.value.trim();
             if (!task || !text) { input.focus(); return; }
             task.notes = getTaskNotes(task).concat({ text: text, createdAt: new Date().toISOString() });
+            task.updatedAt = new Date().toISOString();
             delete task.note;
             input.value = '';
             saveTasks();
@@ -601,6 +651,7 @@
             task.notes = getTaskNotes(task);
             task.notes[index].text = text;
             task.notes[index].updatedAt = new Date().toISOString();
+            task.updatedAt = new Date().toISOString();
             delete task.note;
             editingNoteIndex = null;
             saveTasks();
@@ -734,6 +785,52 @@
         function closeReportModal() { document.getElementById('report-modal').classList.remove('show'); }
         function selectReportType(type, btn) { currentReportType = type; document.querySelectorAll('.report-type-btn').forEach(b => b.classList.remove('active')); btn.classList.add('active'); generateReport(); }
 
+        function openSyncModal() {
+            document.getElementById('sync-code-input').value = localStorage.getItem(SYNC_CODE_KEY) || '';
+            document.getElementById('sync-modal').classList.add('show');
+        }
+
+        function closeSyncModal() { document.getElementById('sync-modal').classList.remove('show'); }
+
+        async function saveSyncCodeAndSync() {
+            const syncCode = document.getElementById('sync-code-input').value.trim();
+            if (syncCode.length < 6) {
+                showToast('同步码至少需要 6 位');
+                document.getElementById('sync-code-input').focus();
+                return;
+            }
+            localStorage.setItem(SYNC_CODE_KEY, syncCode);
+            await syncNow(syncCode);
+        }
+
+        async function syncNow(syncCode) {
+            const status = document.getElementById('sync-status');
+            status.innerHTML = '正在同步...';
+            try {
+                const response = await fetch('/api/sync', {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json' },
+                    body: JSON.stringify({ syncCode: syncCode, tasks: tasks, deletedTasks: deletedTasks })
+                });
+                const result = await response.json();
+                if (!response.ok || !result.ok) throw new Error(result.error || '同步失败');
+
+                const merged = window.gaodingSyncCore.mergeSyncState(
+                    { tasks: tasks, deletedTasks: deletedTasks },
+                    { tasks: result.tasks, deletedTasks: result.deletedTasks }
+                );
+                tasks = merged.tasks;
+                deletedTasks = merged.deletedTasks;
+                saveTasks();
+                renderTasks();
+                status.innerHTML = '上次同步：<strong>' + new Date(result.updatedAt).toLocaleString('zh-CN') + '</strong>';
+                showToast('云同步完成 ✓');
+            } catch (error) {
+                status.textContent = error.message || '同步失败，请稍后重试';
+                showToast('云同步失败');
+            }
+        }
+
         function generateReport() {
             const today = new Date();
             const reportData = currentReportType === 'daily' ? generateDailyReport(today) : generateWeeklyReport(today);
@@ -813,9 +910,14 @@
             toastTimer = setTimeout(() => toast.remove(), 2500);
         }
 
+        function registerServiceWorker() {
+            if (!('serviceWorker' in navigator)) return;
+            navigator.serviceWorker.register('/service-worker.js').catch(() => {});
+        }
+
         document.addEventListener('keydown', function(e) {
             if (e.ctrlKey && e.key === 'Enter') addTask();
-            if (e.key === 'Escape') { closeEditModal(); closeReportModal(); closeProModal(); }
+            if (e.key === 'Escape') { closeEditModal(); closeReportModal(); closeSyncModal(); closeProModal(); }
         });
     </script>
 </body>

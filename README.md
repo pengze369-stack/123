@@ -1,23 +1,40 @@
 # 搞定网页测试版
 
-这是“搞定”的静态网页测试版，入口文件是 `index.html`。
+这是“搞定”的 PWA 网页测试版，入口文件是 `index.html`。
 
 ## 发布方式
 
-推荐使用 Cloudflare Pages、Vercel 或 Netlify 发布：
+推荐使用 Cloudflare Pages 发布：
 
-1. 新建一个静态网站项目。
-2. 上传本目录中的文件。
-3. 构建命令留空。
-4. 发布目录填写根目录，或直接上传 `index.html`。
-5. 发布后把生成的网址发给测试用户。
+```powershell
+npx wrangler pages deploy . --project-name gaoding-todo --branch main
+```
+
+当前项目使用 Cloudflare Pages Functions 和 D1，发布目录为根目录。
 
 ## 测试版说明
 
-- 当前没有账号系统，任务数据只保存在用户自己的浏览器 `localStorage` 中。
-- 用户清理浏览器数据、换浏览器、换设备或更换网站域名后，原数据可能不可见。
+- 当前没有正式账号系统。
+- 手机和电脑输入同一个“同步码”后，会同步到同一个云端数据空间。
+- 任务仍会先保存在用户自己的浏览器 `localStorage` 中。
+- 用户清理浏览器数据、换浏览器、换设备或更换网站域名后，本机数据可能不可见，但输入同步码后可以从云端恢复。
 - 已提供“备份数据”和“恢复数据”，建议测试用户定期下载 JSON 备份。
 - Excel 导出依赖 CDN 加载 `xlsx` 库，用户离线时可能无法导出 Excel。
+
+## PWA
+
+- `manifest.json` 提供手机桌面图标和独立窗口信息。
+- `service-worker.js` 缓存应用外壳，弱网或离线时仍可打开页面。
+- 用户可以在手机浏览器中选择“添加到主屏幕”。
+
+## 云同步
+
+- API：`POST /api/sync`
+- 数据库：Cloudflare D1 `gaoding_todo`
+- 配置：`wrangler.toml`
+- 表结构：`migrations/0001_sync_spaces.sql`
+- 同步码不会明文入库，服务端保存 SHA-256 哈希。
+- 当前同步策略为任务级合并，较新的 `updatedAt` 胜出；删除操作通过 `deletedTasks` 墓碑同步。
 
 ## 适合收集的反馈
 

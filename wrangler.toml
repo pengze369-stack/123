@@ -1,0 +1,9 @@
+name = "gaoding-todo"
+compatibility_date = "2026-06-17"
+pages_build_output_dir = "."
+
+[[d1_databases]]
+binding = "DB"
+database_name = "gaoding_todo"
+database_id = "160c3075-bba4-4656-9b67-d2cdb579b859"
+migrations_dir = "migrations"
